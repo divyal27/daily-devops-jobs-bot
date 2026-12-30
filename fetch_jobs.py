@@ -10,7 +10,6 @@ TIMEOUT = 15
 NOW = datetime.now(timezone.utc)
 CUTOFF = NOW - timedelta(days=7)
 
-# Portfolio skill keywords for matching
 PORTFOLIO_SKILLS = [
     "aws", "eks", "ecs", "lambda", "terraform", "ansible",
     "kubernetes", "k8s", "docker", "argocd", "helm", "istio",
@@ -40,7 +39,23 @@ LOCATION_KEYWORDS = [
     "chennai", "remote", "anywhere", "worldwide", "apac",
 ]
 
-# Public Greenhouse boards grouped by company category
+MNC_KEYWORDS = [
+    "amazon", "aws", "google", "microsoft", "ibm", "red hat", "cisco",
+    "oracle", "sap", "intel", "apple", "meta", "nvidia", "servicenow",
+    "accenture", "tcs", "infosys", "wipro", "cognizant", "capgemini",
+    "deloitte", "ey", "pwc", "kpmg", "jpmorgan", "goldman", "morgan stanley",
+    "barclays", "deutsche", "ubs", "mastercard", "visa", "siemens", "bosch",
+    "dell", "hp", "vmware", "broadcom", "salesforce", "adobe", "walmart",
+]
+
+MIDSIZE_KEYWORDS = [
+    "postman", "browserstack", "razorpay", "atlassian", "zoho", "freshworks",
+    "druva", "pubmatic", "veritas", "datadog", "crowdstrike", "cloudflare",
+    "hashicorp", "rubrik", "cohesity", "confluent", "mongodb", "elastic",
+    "moengage", "chargebee", "phonepe", "swiggy", "zomato", "cred", "meesho",
+    "paytm", "flipkart", "groww", "zerodha", "nykaa", "bmc", "persistent",
+]
+
 GREENHOUSE_BOARDS = {
     "MNCs & Global Tech": [
         ("Cloudflare", "cloudflare"),
@@ -99,6 +114,15 @@ def match_skills(text: str) -> str:
     return ", ".join(dict.fromkeys(found[:6])) or "DevOps / Cloud"
 
 
+def classify_company(company_name: str) -> str:
+    low = (company_name or "").lower()
+    if any(k in low for k in MNC_KEYWORDS):
+        return "MNCs & Global Tech"
+    if any(k in low for k in MIDSIZE_KEYWORDS):
+        return "Mid-Size & Product / SaaS Companies"
+    return "Startups & High-Growth Tech"
+
+
 def format_age(dt: datetime) -> str:
     days = max(0, (NOW - dt).days)
     if days == 0:
@@ -148,6 +172,64 @@ def fetch_greenhouse() -> dict:
                     })
             except Exception:
                 continue
+    return results
+
+
+def fetch_jsearch() -> dict:
+    results = {
+        "MNCs & Global Tech": [],
+        "Mid-Size & Product / SaaS Companies": [],
+        "Startups & High-Growth Tech": [],
+    }
+    api_key = os.environ.get("RAPIDAPI_KEY", "").strip()
+    if not api_key:
+        return results
+
+    queries = [
+        "DevOps Intern OR Fresher OR Junior in Pune, India",
+        "SRE OR Site Reliability Engineer Intern OR Junior in India",
+        "DevSecOps OR Cloud Engineer Intern OR Fresher in India",
+    ]
+    headers = {
+        "X-RapidAPI-Key": api_key,
+        "X-RapidAPI-Host": "jsearch.p.rapidapi.com",
+    }
+
+    for q in queries:
+        try:
+            resp = requests.get(
+                "https://jsearch.p.rapidapi.com/search",
+                headers=headers,
+                params={"query": q, "page": "1", "num_pages": "1", "date_posted": "week"},
+                timeout=TIMEOUT,
+            )
+            if resp.status_code != 200:
+                continue
+            for job in resp.json().get("data", []):
+                title = job.get("job_title", "")
+                if not is_relevant_role(title):
+                    continue
+                company = job.get("employer_name", "Unknown")
+                city = job.get("job_city") or ""
+                country = job.get("job_country") or "India"
+                loc = f"{city}, {country}".strip(", ")
+                if job.get("job_is_remote"):
+                    loc = f"{loc} (Remote)" if loc else "Remote"
+                posted = parse_iso_date(job.get("job_posted_at_datetime_utc", ""))
+                age = format_age(posted) if posted else "< 7 days"
+                desc = job.get("job_description", "")[:1500]
+                category = classify_company(company)
+                results[category].append({
+                    "title": title,
+                    "company": company,
+                    "type": detect_job_type(title),
+                    "location": loc,
+                    "age": age,
+                    "skills": match_skills(f"{title} {desc}"),
+                    "url": job.get("job_apply_link") or job.get("job_google_link", ""),
+                })
+        except Exception:
+            continue
     return results
 
 
@@ -307,6 +389,10 @@ def send_email(subject: str, html_body: str):
 
 def main():
     categorized = fetch_greenhouse()
+    jsearch_jobs = fetch_jsearch()
+    for cat, items in jsearch_jobs.items():
+        categorized[cat].extend(items)
+
     extra_startups = fetch_remotive() + fetch_arbeitnow()
     categorized["Startups & High-Growth Tech"].extend(extra_startups)
 
