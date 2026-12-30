@@ -3,7 +3,7 @@ name: Daily DevOps/SRE/DevSecOps Jobs
 on:
   schedule:
     - cron: '30 3 * * *'   # 3:30 AM UTC = 9:00 AM IST daily
-  workflow_dispatch:       # Lets you trigger a test run manually
+  workflow_dispatch:       # Allows manual test run anytime
 
 jobs:
   send-digest:
@@ -19,4 +19,5 @@ jobs:
           GMAIL_USER: ${{ secrets.GMAIL_USER }}
           GMAIL_APP_PASSWORD: ${{ secrets.GMAIL_APP_PASSWORD }}
           TO_EMAIL: ${{ secrets.TO_EMAIL }}
+          RAPIDAPI_KEY: ${{ secrets.RAPIDAPI_KEY }}
         run: python fetch_jobs.py
